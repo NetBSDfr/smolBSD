@@ -53,7 +53,9 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then
             dockerfiles="$(git diff --name-only --diff-filter=d HEAD~1|grep -E $DFILES|xargs)"
           else
-            dockerfiles="${{ inputs.dockerfiles }}"
+            # dispatch input gets the same filter: only buildable SMOLerfiles,
+            # never .inc includes or other paths (smoler can't name a service from those)
+            dockerfiles="$(printf '%s\n' ${{ inputs.dockerfiles }}|grep -E $DFILES|xargs)"
           fi
           for df in $dockerfiles; do
             echo ">>> Building $df"
