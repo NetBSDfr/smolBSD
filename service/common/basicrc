@@ -39,6 +39,16 @@ dmesg | grep -q viocon && \
 if ifconfig vioif0 >/dev/null 2>&1; then
 	route flush -inet6 >/dev/null 2>&1
 	# default qemu addresses and routing
+	# Each QEMU instance owns its 10.0.2.0/24 privately, so ARP duplicate
+	# address detection is pointless here and actively harmful: while the
+	# address is tentative (DAD runs ~4-6s: PROBE_WAIT + 3 probes, see
+	# sys/netinet/if_arp.c) the kernel silently drops ALL inbound traffic,
+	# so any host-forwarded connection opened during that window burns
+	# ~6.5s in SYN-retransmit backoff. Disabling DAD makes the address
+	# immediately usable and announces it right away (which also teaches
+	# libslirp our MAC). Caveat: on -b/tap bridge setups a duplicate IP
+	# is theoretically possible; under slirp it cannot happen.
+	sysctl -w net.inet.ip.dad_count=0
 	ifconfig vioif0 10.0.2.15/24
 	route add default 10.0.2.2
 	mount | grep read-only || \
