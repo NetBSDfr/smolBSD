@@ -570,7 +570,7 @@ The builder VM is a special service that:
 | `-r` | root name | Root disk wedge name for the `root=` kernel parameter (default: `NAME=<svc>root`). The label is baked into the image at build time (mkimg), and the guest kernel finds root BY THAT LABEL — it is startnb's default behavior. `<svc>` is the service name, derived by startnb from the `-i` image path (`svc=${img%-${arch}*}` then `svc=${svc#*/}`): `images/build-amd64.img` → `build` → `NAME=buildroot`. A renamed or nested-path copy breaks the derivation (`images/t/build-amd64.img` → `t/build`), and no matching label loops `unknown device major 0xffffffffffffffff`. To boot a test copy: keep the canonical `images/<service>-<arch>.img` path, or pass `-r 'root=NAME=fooroot'` for service foo. The kernel bootline is capped at 255 chars — `command line exceeded limit of 255 chars. Truncated.` silently drops `root=` (long absolute BUILDIMGPATH values can hit it). |
 | `-l` | drive2,drive3,… | Extra drives (beyond root) passed to the guest as virtio-blk devices. Comma-separated list, and repeated `-l` flags accumulate. Each drive gets a unique `hd-<uuid>N` id. Mount points inside the guest are up to the service (`/drive2` etc., see `service/common/vars`) |
 | `-p` | ports | Port forwarding: `[tcp|udp]:[hostaddr]:hostport-[guestaddr]:guestport` (protocol defaults to tcp) |
-| `-n` | N | Number of additional VirtIO console ports. Port p1 is **the vm control socket** and is added automatically on viocon kernels (with or without `-n`) unless `-X` or `-d` is used: `s-<uuid>-p1.sock` is created by a host `socat` listener **before QEMU starts** (QEMU connects, `server=off`) and maps to guest `/dev/ttyVI01`; a `JEMATA!` line there kills the vm. User sockets are p2..pN (`s-<uuid>-p2..N.sock`, QEMU-side servers, `server=on,wait=off`) mapping to `/dev/ttyVI02`..`ttyVIN` (device nodes are created by basicrc, not by startnb.sh) |
+| `-n` | N | Number of additional VirtIO console sockets. Creates N host socket files (`s-<uuid>-p<1..N>.sock` in CWD) which map to guest `/dev/ttyVI01`..`ttyVIN` (device nodes are created by basicrc, not by startnb.sh) |
 | `-w` | path | 9P host directory to share with guest |
 | `-e` | k=v,… | Export variables via QEMU fw_cfg (`opt/org.smolbsd.var.*`). Multiple variables go in **one** comma-separated flag (`-e FOO=bar,BAZ=boo`); repeated `-e` flags do not accumulate. |
 | `-E` | f=path,… | Export files via QEMU fw_cfg (`opt/org.smolbsd.file.*`) |
@@ -655,19 +655,19 @@ QEMU loads netbsd-SMOL kernel directly (no BIOS, no bootloader)
     → CMD/ENTRYPOINT
     → . /etc/include/shutdown
       → sync, sync
-      → If viocon: remount ro, echo 'JEMATA!' > /dev/ttyVI01 2>/dev/null
+      → If viocon: remount ro, echo 'JEMATA!' > /dev/ttyVI01
       → Else: umount -af
       → halt -lq
 ```
 
 ### 7.3 VM Control Socket
 
-On every viocon boot (unless `-X` or `-d`), `startnb.sh` sets up the p1 control socket automatically; `-n N` only adds the extra user sockets:
-- The host listener (`socat -u UNIX-LISTEN:s-<uuid>-p1.sock STDOUT`) starts **before QEMU**, and the p1 chardev connects to it as a client (`server=off`) at device realize — a guest `JEMATA!` can never race the listener, so a single write is enough. If `socat` is not installed the p1 port is not added at all (without a listener QEMU would fail to connect its chardev)
-- `/dev/ttyVI01` on the guest is the control port (the first virtconsole after `char0`); `-n N` adds user sockets p2..pN as QEMU-side servers (`server=on,wait=off`) at `/dev/ttyVI02`..
-- When the guest writes `JEMATA!` to `/dev/ttyVI01`, the monitor kills the vm and drops a `qemu-<svc>.jemata` marker telling the `-P` pty session that the dead vm is a clean shutdown, not a crash; the listener then exits at socket EOF and unlinks the socket file itself
-- Guest's `shutdown` script uses this for clean host-side teardown (write is silent, `2>/dev/null`, for boots without the port)
-- `-X` boots get no p1 socket (a spare virtconsole port panics the LOCKDEBUG kernels); they exit via `-no-reboot` + guest `reboot -f` instead
+When `-n N` is used (`N >= 1`):
+- Creates N VirtIO console sockets on the host (`s-<uuid>-p<1..N>.sock` in the CWD)
+- `/dev/ttyVI01` on the guest is the first socket (p1)
+- `startnb.sh` spawns a background process that monitors the p1 socket via `socat`
+- When guest writes `JEMATA!` to `/dev/ttyVI01`, the host kills QEMU
+- Guest's `shutdown` script uses this for clean host-side teardown
 
 ---
 
@@ -752,14 +752,14 @@ dmesg | grep -q 'viocon0: adding port' && \
     (
         mount -u -o ro /
         sync; sync
-        echo 'JEMATA!' > /dev/ttyVI01 2>/dev/null
+        echo 'JEMATA!' > /dev/ttyVI01
     ) || \
 umount -af
 # no viocon(4) support
 halt -lq
 ```
 
-The `JEMATA!` signal tells the host-side socket monitor to kill QEMU cleanly. The p1 listener is connected before the guest can run, so one write is enough; the `2>/dev/null` silences boots without the port (e.g. `-X`).
+The `JEMATA!` signal tells the host-side socket monitor to kill QEMU cleanly.
 
 ### 8.3 mount9p (`/etc/include/mount9p`)
 

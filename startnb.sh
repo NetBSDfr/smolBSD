@@ -276,18 +276,6 @@ fi
 if nm $kernel 2>&1 | grep -q viocon_earlyinit; then
 	console=viocon
 	[ -z "$max_ports" ] && max_ports=1
-	# p1 is the vm control socket (guest writes JEMATA! there at
-	# shutdown, the host monitor kills the vm): present by default
-	# on viocon boots, the guest reaches it as /dev/ttyVI01
-	# (basicrc creates the node).  -X keeps the reboot exit path
-	# instead, see the -X note below.
-	# no socat, no monitor: without a listener QEMU would fail to
-	# connect its p1 chardev, so the port is only added if the
-	# kill monitor can run.
-	if [ -z "$glx" ] && command -v socat >/dev/null 2>&1; then
-		killport=y
-		[ -z "$max_ports" ] || [ "$max_ports" -lt 2 ] && max_ports=2
-	fi
 	consdev="\
 -chardev ${pty},id=char0 \
 -device virtio-serial-device,max_ports=${max_ports} \
@@ -453,7 +441,6 @@ fi
 if [ -n "$daemon" ]; then
 	# XXX: daemonize makes viocon crash
 	console=com
-	unset killport
 	unset max_ports
 	# a TCP port is specified
 	if [ -n "${serial_port}" ]; then
@@ -473,12 +460,8 @@ if [ -n "$max_ports" ] && [ $max_ports -gt 1 ]; then
 		sockid="${uuid}-p${v}"
 		sockname="sock-${sockid}"
 		sockpath="s-${sockid}.sock"
-		charopt="server=on,wait=off"
-		# p1 control socket: QEMU connects to the host monitor started
-		# below, so a JEMATA! line can never race it
-		[ "$v" = 1 ] && [ -n "$killport" ] && charopt="server=off"
 		viosock="$viosock \
--chardev socket,path=${sockpath},${charopt},id=${sockname} \
+-chardev socket,path=${sockpath},server=on,wait=off,id=${sockname} \
 -device virtconsole,chardev=${sockname},name=${sockname}"
 		echo "${INFO} host socket ${v}: ${sockpath}"
 	done
@@ -522,23 +505,24 @@ cmd="${QEMU} -smp $cores \
 
 [ -n "$verbose" ] && echo "$cmd" && exit
 
-# the p1 kill monitor: host listener, up before QEMU connects.  When the
-# guest wrote JEMATA!, the marker tells the pty session below that the
-# dead vm is a clean shutdown, not a crash; the pipeline then exits on
-# its own at socket EOF.
-[ -n "$killport" ] && \
-	socat -u UNIX-LISTEN:s-${uuid}-p1.sock STDOUT 2>/dev/null |
-	while read VIOCON
-	do
-		case ${VIOCON} in JEMATA!*) : >${pidfile%.pid}.jemata; kill $(cat ${pidfile}); esac
-	done &
+[ -n "$viosock" ] && \
+	(
+		killsock=${sockpath%-p[0-9]*}-p1.sock
+		while [ ! -S "./$killsock" ]
+		do
+			echo "${SOCKET} waiting for vm control socket ${killsock}"
+			sleep 0.5
+		done
+		socat ./$killsock -,ignoreeof 2>&1 | while read VIOCON
+			do
+				case ${VIOCON} in JEMATA!*) kill $(cat ${pidfile}); esac
+			done
+	) &
 
 [ -n "$use_pty" ] && \
 	cmd="$cmd -daemonize >qemu-${svc}.pty 2>&1"
 
 eval $cmd
-
-[ -z "$use_pty" ] && rm -f ${pidfile%.pid}.jemata
 
 if [ -n "$use_pty" ]; then
 	ptyfile="qemu-${svc}.pty"
@@ -573,7 +557,7 @@ if [ -n "$use_pty" ]; then
 	}
 	rc=0
 	${ptycmd} $(grep -o '/dev/[^ ]*' $ptyfile) || rc=$?
-	if [ "$rc" != 0 ] && vm_dead && [ ! -f ${pidfile%.pid}.jemata ]; then
+	if [ "$rc" != 0 ] && vm_dead; then
 		if [ -z "$gl2d" ] && [ "$gui" = "sdl" ]; then
 			gl_retry_gtk
 			rc=0
@@ -583,9 +567,7 @@ if [ -n "$use_pty" ]; then
 			die_report
 		fi
 	fi
-	if ! vm_dead; then
-		${ptycmd} $(grep -o '/dev/[^ ]*' $ptyfile)
-		kill $(cat ${pidfile})
-	fi
-	rm -f $ptyfile ${pidfile%.pid}.jemata
+	${ptycmd} $(grep -o '/dev/[^ ]*' $ptyfile)
+	kill $(cat ${pidfile})
+	rm -f $ptyfile
 fi
