@@ -12,7 +12,7 @@ description: >
   Supports amd64, i386, evbarm-aarch64.
 compatibility:
   - qemu-system-x86_64 / qemu-system-i386 / qemu-system-aarch64
-  - bmake (host only — NetBSD: make; Linux/macOS: bmake)
+  - "bmake (host only — NetBSD: make; Linux/macOS: bmake)"
   - make (inside builder VM — NetBSD native)
   - tar / bsdtar
   - curl
@@ -567,7 +567,7 @@ The builder VM is a special service that:
 | `-I` | (none) | Load image as initrd instead of disk |
 | `-c` | N | Number of CPU cores (default: 1) |
 | `-m` | MB | Memory in MB (default: 256) |
-| `-r` | root name | Root disk wedge name for the `root=` kernel parameter (default: `NAME=<svc>root`) |
+| `-r` | root name | Root disk wedge name for the `root=` kernel parameter (default: `NAME=<svc>root`). The label is baked into the image at build time (mkimg), and the guest kernel finds root BY THAT LABEL — it is startnb's default behavior. `<svc>` is the service name, derived by startnb from the `-i` image path (`svc=${img%-${arch}*}` then `svc=${svc#*/}`): `images/build-amd64.img` → `build` → `NAME=buildroot`. A renamed or nested-path copy breaks the derivation (`images/t/build-amd64.img` → `t/build`), and no matching label loops `unknown device major 0xffffffffffffffff`. To boot a test copy: keep the canonical `images/<service>-<arch>.img` path, or pass `-r 'root=NAME=fooroot'` for service foo. The kernel bootline is capped at 255 chars — `command line exceeded limit of 255 chars. Truncated.` silently drops `root=` (long absolute BUILDIMGPATH values can hit it). |
 | `-l` | drive2,drive3,… | Extra drives (beyond root) passed to the guest as virtio-blk devices. Comma-separated list, and repeated `-l` flags accumulate. Each drive gets a unique `hd-<uuid>N` id. Mount points inside the guest are up to the service (`/drive2` etc., see `service/common/vars`) |
 | `-p` | ports | Port forwarding: `[tcp|udp]:[hostaddr]:hostport-[guestaddr]:guestport` (protocol defaults to tcp) |
 | `-n` | N | Number of additional VirtIO console ports. Port p1 is **the vm control socket** and is added automatically on viocon kernels (with or without `-n`) unless `-X` or `-d` is used: `s-<uuid>-p1.sock` is created by a host `socat` listener **before QEMU starts** (QEMU connects, `server=off`) and maps to guest `/dev/ttyVI01`; a `JEMATA!` line there kills the vm. User sockets are p2..pN (`s-<uuid>-p2..N.sock`, QEMU-side servers, `server=on,wait=off`) mapping to `/dev/ttyVI02`..`ttyVIN` (device nodes are created by basicrc, not by startnb.sh) |
