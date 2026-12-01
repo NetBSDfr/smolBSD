@@ -3,7 +3,7 @@ dmesg | grep -q 'viocon0: adding port' && \
 	(
 		mount -u -o ro /
 		sync; sync
-		echo 'JEMATA!' > /dev/ttyVI01
+		echo 'JEMATA!' > /dev/ttyVI01 2>/dev/null
 	) || \
 umount -af
 # no viocon(4) support

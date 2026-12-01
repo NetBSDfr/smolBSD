@@ -402,15 +402,16 @@ Connection: close
 
 ```sh
 $ bmake SERVICE=mport MOUNTRO=y build
-$ ./startnb.sh -n 1 -i images/mport-amd64.img 
+$ ./startnb.sh -n 2 -i images/mport-amd64.img 
 host socket 1: s885f756bp1.sock
+host socket 2: s885f756bp2.sock
 ```
-On the guest, the corresponding socket is `/dev/ttyVI0<port number>`, here `/dev/ttyVI01`
+The first port, `p1`, is always the _vm control socket_: it is added automatically on `viocon` kernels, the host listens on it before QEMU starts, and the vm exits when the guest finishes `/etc/include/shutdown` (`JEMATA!` on that socket kills the vm). Extra user ports are `p2..pN`, and the corresponding socket on the guest is `/dev/ttyVI0<port number>`, here `/dev/ttyVI02`
 ```sh
-guest$ echo "hello there!" >/dev/ttyVI01
+guest$ echo "hello there!" >/dev/ttyVI02
 ```
 ```sh
-host$ socat ./s885f756bp1.sock -
+host$ socat - ./s885f756bp2.sock
 hello there!
 ```
 ## Example of a full fledge NetBSD Operating System
