@@ -8,17 +8,17 @@ else
 	fullurl=$2
 fi
 
-# every -o payload is a compressed archive (gzip, xz or bzip2); a CDN or
-# S3 answering 200 with an HTML/XML error page must fail loudly instead
-# of poisoning the cache (pkg.smolbsd.org 2026-12-01: a 407-byte error
-# page landed in pkgs/amd64/pkgin.tgz and mkimg choked on it)
-magic_ok()
+# all -o payloads are binary (sets/pkgs: xz or gzip; kernels: raw ELF
+# or ARMd images; icons: PNG) and never start with markup. CDN/S3 error
+# pages always start with '<' (<html>, <!DOCTYPE, <?xml) or '{' (JSON),
+# so reject exactly those instead of allow-listing archive magics
+# (an allow-list wrongly rejected the raw kernel, CI 2026-12-01)
+looks_like_error_page()
 {
-	head6=$(od -An -v -N6 -tx1 "$1" 2>/dev/null | tr -d ' \n')
-	case $head6 in
-	1f8b*) return 0 ;;
-	fd377a585a00*) return 0 ;;
-	425a68*) return 0 ;;
+	first=$(od -An -v -N64 -tx1 "$1" 2>/dev/null \
+		| tr -d ' \n' | sed -n 's/^\(..\).*/\1/p')
+	case $first in
+	3c|7b) return 0 ;;
 	*) return 1 ;;
 	esac
 }
@@ -32,11 +32,11 @@ fetch_to()
 	i=1
 	while [ $i -le 2 ]; do
 		if curl ${CURL_FLAGS} -L -sf -o "$2.tmp.$$" "$1"; then
-			if magic_ok "$2.tmp.$$"; then
+			if ! looks_like_error_page "$2.tmp.$$"; then
 				mv -f "$2.tmp.$$" "$2"
 				return 0
 			fi
-			echo "fetch ${i}/2: not an archive ($2) from $1, head:" >&2
+			echo "fetch ${i}/2: error page for $2 from $1, head:" >&2
 			od -c -v -N128 "$2.tmp.$$" >&2
 		fi
 		i=$((i + 1))
