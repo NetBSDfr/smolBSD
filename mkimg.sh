@@ -103,6 +103,13 @@ esac
 
 [ -f "/BUILDIMG" ] && is_buildimg=1
 
+# dailies since 2026-11-27 ship a libarchive/liblzma which SIGBUSes
+# tar on multi-MB .xz reads over a 9p share. the rescue set tar is
+# statically linked and immune; prefer it when present (builder image).
+if [ -x /rescue/tar ]; then
+	TAR=/rescue/tar
+fi
+
 for tool in $TAR # add more if needed
 do
 	if ! command -v $tool >/dev/null; then
@@ -261,7 +268,16 @@ else
 		# don't prepend sets path if this is a full path
 		case $s in */*) ;; *) s="sets/${arch}/${s}" ;; esac
 		echo -n "extracting ${s}.. "
-		$TAR xfp ${s} -C ${mnt}/ ${partial} || exit 1
+		case "$s" in
+		*.xz) if [ "$TAR" = "/rescue/tar" ]; then
+				# rescue tar is static and has no xz codec (no liblzma
+				# in its build); stream through system xz
+				xz -dc ${s} | $TAR xfp - -C ${mnt}/ ${partial} || exit 1
+			else
+				$TAR xfp ${s} -C ${mnt}/ ${partial} || exit 1
+			fi ;;
+		*)	$TAR xfp ${s} -C ${mnt}/ ${partial} || exit 1 ;;
+		esac
 		echo done
 	done
 
