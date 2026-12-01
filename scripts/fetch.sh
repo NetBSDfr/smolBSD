@@ -8,10 +8,48 @@ else
 	fullurl=$2
 fi
 
+# every -o payload is a compressed archive (gzip, xz or bzip2); a CDN or
+# S3 answering 200 with an HTML/XML error page must fail loudly instead
+# of poisoning the cache (pkg.smolbsd.org 2026-12-01: a 407-byte error
+# page landed in pkgs/amd64/pkgin.tgz and mkimg choked on it)
+magic_ok()
+{
+	head6=$(od -An -v -N6 -tx1 "$1" 2>/dev/null | tr -d ' \n')
+	case $head6 in
+	1f8b*) return 0 ;;
+	fd377a585a00*) return 0 ;;
+	425a68*) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+# -f makes HTTP errors fail the fetch, not write the error page into the
+# output file; downloads land in a .tmp.$$ file that only mv publishes on
+# success, so a failed fetch never leaves a partial, stale or error-page
+# file behind. one retry rides out a transient mirror flap
+fetch_to()
+{
+	i=1
+	while [ $i -le 2 ]; do
+		if curl ${CURL_FLAGS} -L -sf -o "$2.tmp.$$" "$1"; then
+			if magic_ok "$2.tmp.$$"; then
+				mv -f "$2.tmp.$$" "$2"
+				return 0
+			fi
+			echo "fetch ${i}/2: not an archive ($2) from $1, head:" >&2
+			od -c -v -N128 "$2.tmp.$$" >&2
+		fi
+		i=$((i + 1))
+		[ $i -le 2 ] && sleep 5
+	done
+	rm -f "$2.tmp.$$"
+	return 1
+}
+
 case $fullurl in
 *\**)
 	dldir=${outfile%/*} # pkgs/amd64/pkgin.tgz
-	fetchurl=${fullurl%/*} 
+	fetchurl=${fullurl%/*}
 	matchfile=${fullurl##*/}
 	matchfile=${matchfile%\*}
 	curl ${CURL_FLAGS} -L -s "$fetchurl" | grep -oE "\"${matchfile}-[^\"]*(xz|gz)" | \
@@ -19,23 +57,9 @@ case $fullurl in
 			f=${f#\"}
 			# mimic NetBSD's ftp parameters
 			destfile=${f%-*}.${f##*.}
-			# -f: HTTP errors must fail the fetch, not write
-			# the error page into the output file; downloads
-			# land in a .tmp.$$ file that is only published
-			# by mv on success, so a failed fetch never
-			# leaves a partial or stale file behind
 			if [ "$flag" = "-o" ]; then
-				curl ${CURL_FLAGS} -L -sf \
-					-o "${dldir}/${destfile}.tmp.$$" \
-					${fetchurl}/${f}
-				rc=$?
-				if [ $rc -eq 0 ]; then
-					mv -f "${dldir}/${destfile}.tmp.$$" \
-						${dldir}/${destfile}
-				else
-					rm -f "${dldir}/${destfile}.tmp.$$"
-				fi
-				exit $rc
+				fetch_to "${fetchurl}/${f}" "${dldir}/${destfile}"
+				exit $?
 			fi
 			curl ${CURL_FLAGS} -L -sf -I ${fetchurl}/${f}
 			exit $?
@@ -43,14 +67,8 @@ case $fullurl in
 	;;
 *)
 	if [ "$flag" = "-o" ]; then
-		curl ${CURL_FLAGS} -L -sf -o "$outfile.tmp.$$" $fullurl
-		rc=$?
-		if [ $rc -eq 0 ]; then
-			mv -f "$outfile.tmp.$$" $outfile
-		else
-			rm -f "$outfile.tmp.$$"
-		fi
-		exit $rc
+		fetch_to "$fullurl" "$outfile"
+		exit $?
 	fi
 	curl ${CURL_FLAGS} -L -sf -I $fullurl
 	;;
