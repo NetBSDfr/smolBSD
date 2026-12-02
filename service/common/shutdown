@@ -3,7 +3,19 @@ dmesg | grep -q 'viocon0: adding port' && \
 	(
 		mount -u -o ro /
 		sync; sync
-		echo 'JEMATA!' > /dev/ttyVI01
+		# the host listener (startnb.sh -n) may still be connecting
+		# when a fast-booting VM reaches here: QEMU's socket chardev
+		# drops guest writes while no client is connected, so repeat
+		# the kill word until it lands, ~10s worth. If it never
+		# does, clean up and halt the plain way instead.
+		tries=0
+		while [ $tries -lt 20 ]
+		do
+			echo 'JEMATA!' > /dev/ttyVI01
+			sleep 0.5
+			tries=$((tries + 1))
+		done
+		umount -af
 	) || \
 umount -af
 # no viocon(4) support
