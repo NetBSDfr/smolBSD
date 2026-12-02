@@ -1,0 +1,71 @@
+#!/bin/sh
+# smolrun: execute the command received via -e CMD="..." (QEMU fw_cfg)
+# inside the host directory shared with -w (mounted at /mnt by
+# /etc/include/mount9p).
+#
+# Usage:
+#	./startnb.sh -i images/smolrun-amd64.img -e CMD=ls -w $(pwd)
+#	./startnb.sh -i images/smolrun-amd64.img -e 'CMD="ls -la | wc -l"' -w /boot
+#
+# Multi-word CMDs need the inner double quotes: without them the host
+# shell splits the value (QEMU fails with "-la: invalid option") and
+# parses | as a host pipe. A comma in CMD is not possible (comma
+# separates variables in the -e list). The command is then read from
+# the raw fw_cfg file rather than the exported variable:
+# /etc/include/qemufwcfg eval-exports it, and eval mangles anything
+# with spaces or metacharacters. The raw file keeps it intact.
+
+. /etc/include/basicrc
+
+# basicrc's qemufwcfg loader is disabled for this image (the helper is
+# renamed to sbin/qemufwcfg-mount by postinst): mount fw_cfg here and
+# read the raw value.
+if [ -x /sbin/qemufwcfg-mount ] && ! mount | grep -q /var/qemufwcfg; then
+	mkdir -p /var/qemufwcfg
+	/sbin/qemufwcfg-mount /var/qemufwcfg 2>/dev/null
+fi
+
+if [ -f /var/qemufwcfg/opt/org.smolbsd.var.CMD ]; then
+	CMD=$(cat /var/qemufwcfg/opt/org.smolbsd.var.CMD)
+fi
+
+# scripts/smolrun.sh -t hands the host terminal type over: init gives
+# /etc/rc no TERM at all and every TUI (vi, top, less) needs it.
+if [ -f /var/qemufwcfg/opt/org.smolbsd.var.SMOLRUNTERM ]; then
+	TERM=$(cat /var/qemufwcfg/opt/org.smolbsd.var.SMOLRUNTERM)
+	export TERM
+fi
+
+# The serial console has no window size at all (stty size -> 0 0) and
+# some TUIs (maki) render against it: they draw nothing. vi falls back
+# to 80x25; we do better and apply the host terminal's size, passed by
+# scripts/smolrun.sh -t as SMOLRUNROWS/SMOLRUNCOLS.
+SZDIR=/var/qemufwcfg/opt
+if [ -f $SZDIR/org.smolbsd.var.SMOLRUNROWS ] && \
+   [ -f $SZDIR/org.smolbsd.var.SMOLRUNCOLS ]; then
+	rows=$(cat $SZDIR/org.smolbsd.var.SMOLRUNROWS)
+	cols=$(cat $SZDIR/org.smolbsd.var.SMOLRUNCOLS)
+	case $rows in ''|*[!0-9]*) rows=;; esac
+	case $cols in ''|*[!0-9]*) cols=;; esac
+	[ -n "$rows" ] && [ -n "$cols" ] && {
+		stty rows "$rows" cols "$cols" < /dev/console 2>/dev/null
+	}
+fi
+
+if [ -z "$CMD" ]; then
+	printf 'smolrun: no CMD provided (-e CMD="...")\n'
+else
+	cd "${MOUNT9P:-/mnt}" 2>/dev/null || cd /
+	# the scripts/smolrun.sh wrapper sets SMOLRUNMARK: the markers let
+	# it extract exactly the command's output (and exit code) from the
+	# console stream, boot chatter included. Bare runs stay unmarked.
+	if [ -f /var/qemufwcfg/opt/org.smolbsd.var.SMOLRUNMARK ]; then
+		echo 'SMOLRUN-OUTPUT-START'
+		eval "$CMD"
+		printf 'SMOLRUN-OUTPUT-END-%s\n' "$?"
+	else
+		eval "$CMD"
+	fi
+fi
+
+. /etc/include/shutdown
