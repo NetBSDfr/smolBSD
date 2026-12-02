@@ -518,6 +518,7 @@ cmd="${QEMU} -smp $cores \
 				case ${VIOCON} in JEMATA!*) kill $(cat ${pidfile}); esac
 			done
 	) &
+monpid=$!
 
 [ -n "$use_pty" ] && \
 	cmd="$cmd -daemonize >qemu-${svc}.pty 2>&1"
@@ -542,6 +543,7 @@ if [ -n "$use_pty" ]; then
 		echo "${ERROR} qemu exited immediately:" 1>&2
 		[ -s "$ptyfile" ] && sed 's/^/    /' "$ptyfile" 1>&2
 		rm -f "$ptyfile"
+		[ -n "$viosock" ] && kill $monpid 2>/dev/null
 		exit 1
 	}
 	gl_retry_gtk() {
@@ -571,3 +573,8 @@ if [ -n "$use_pty" ]; then
 	kill $(cat ${pidfile})
 	rm -f $ptyfile
 fi
+
+# qemu is gone (any path: clean halt, kill, or early exit): the control
+# socket monitor has nothing left to wait for and must not linger
+# looping on a socket that will never appear.
+[ -n "$viosock" ] && kill $monpid 2>/dev/null
