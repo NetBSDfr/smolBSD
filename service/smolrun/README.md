@@ -1,4 +1,4 @@
-# 🍣 smolrun service
+# 📦 smolrun service
 
 ## About
 
