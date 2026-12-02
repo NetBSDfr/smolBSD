@@ -505,6 +505,11 @@ cmd="${QEMU} -smp $cores \
 
 [ -n "$verbose" ] && echo "$cmd" && exit
 
+# JEMATA! means the guest halted on purpose: record that fact so the
+# pty attachment below can tell a clean shutdown from an early death.
+haltnow="qemu-${svc}.halted"
+rm -f "$haltnow"
+
 [ -n "$viosock" ] && \
 	(
 		killsock=${sockpath%-p[0-9]*}-p1.sock
@@ -515,7 +520,11 @@ cmd="${QEMU} -smp $cores \
 		done
 		socat ./$killsock -,ignoreeof 2>&1 | while read VIOCON
 			do
-				case ${VIOCON} in JEMATA!*) kill $(cat ${pidfile}); esac
+				case ${VIOCON} in
+				JEMATA!*)
+					: > "$haltnow"
+					kill $(cat ${pidfile});;
+				esac
 			done
 	) &
 monpid=$!
@@ -542,7 +551,7 @@ if [ -n "$use_pty" ]; then
 	die_report() {
 		echo "${ERROR} qemu exited immediately:" 1>&2
 		[ -s "$ptyfile" ] && sed 's/^/    /' "$ptyfile" 1>&2
-		rm -f "$ptyfile"
+		rm -f "$ptyfile" "$haltnow"
 		[ -n "$viosock" ] && kill $monpid 2>/dev/null
 		exit 1
 	}
@@ -558,23 +567,39 @@ if [ -n "$use_pty" ]; then
 		while [ ! -f "$ptyfile" ]; do sleep 0.2; done
 	}
 	rc=0
-	${ptycmd} $(grep -o '/dev/[^ ]*' $ptyfile) || rc=$?
-	if [ "$rc" != 0 ] && vm_dead; then
+	# With a deliberate halt on record, picocom's complaint about the
+	# dying port is expected noise: drop its stderr then. On any other
+	# exit keep it verbatim.
+	pty_attach() {
+		err="qemu-${svc}.err"
+		rc=0
+		${ptycmd} $(grep -o '/dev/[^ ]*' "$ptyfile") 2>"$err" || rc=$?
+		[ -f "$haltnow" ] || cat "$err" >&2
+		rm -f "$err"
+		return $rc
+	}
+	# The port died while qemu is already gone and the guest never
+	# said JEMATA!: an early death worth reporting (GL retries once).
+	# A clean halt instead falls through: the re-attachment below
+	# fails fast, silently, and everything is already gone.
+	pty_attach || rc=$?
+	if [ "$rc" != 0 ] && vm_dead && [ ! -f "$haltnow" ]; then
 		if [ -z "$gl2d" ] && [ "$gui" = "sdl" ]; then
 			gl_retry_gtk
 			rc=0
-			${ptycmd} $(grep -o '/dev/[^ ]*' $ptyfile) || rc=$?
-			[ "$rc" != 0 ] && vm_dead && die_report
+			pty_attach || rc=$?
+			[ "$rc" != 0 ] && vm_dead && [ ! -f "$haltnow" ] && \
+				die_report
 		else
 			die_report
 		fi
 	fi
-	${ptycmd} $(grep -o '/dev/[^ ]*' $ptyfile)
-	kill $(cat ${pidfile})
-	rm -f $ptyfile
+	pty_attach
+	[ -f "$pidfile" ] && kill $(cat "$pidfile") 2>/dev/null
+	rm -f "$ptyfile"
 fi
 
 # qemu is gone (any path: clean halt, kill, or early exit): the control
 # socket monitor has nothing left to wait for and must not linger
 # looping on a socket that will never appear.
-[ -n "$viosock" ] && kill $monpid 2>/dev/null
+[ -n "$viosock" ] && { kill $monpid 2>/dev/null; rm -f "$haltnow"; }
