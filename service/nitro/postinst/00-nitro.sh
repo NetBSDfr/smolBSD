@@ -5,17 +5,12 @@ mknod -m 600 dev/console c 0 0
 mknod -m 666 dev/null c 2 2
 
 mkdir -p packages
-if [ "$ARCH" = "amd64" ]; then # I keep the binary package updated
-	VERSION=0.5
-	${FETCH} -o packages/nitro.tgz https://imil.net/NetBSD/nitro-${VERSION}.tgz?$RANDOM
-else
-	PKGARCH=${ARCH#evbarm-}
-	${FETCH} -o packages/nitro.tgz https://cdn.netbsd.org/pub/pkgsrc/packages/NetBSD/${PKGARCH}/nitro-*
-fi
+${FETCH} -o packages/nitro.tgz ${PKGSITE}/nitro-*
 
 PREFIX=usr/pkg
 mkdir -p ${PREFIX}
-$TAR zxvfp packages/nitro.tgz --exclude='+*' -C ${PREFIX}
+# auto-detect compression: pkg.smolbsd.org ships .tgz that is xz
+$TAR xvfp packages/nitro.tgz --exclude='+*' -C ${PREFIX}
 
 mv ${PREFIX}/sbin/nitro sbin/init
 for d in var/run/nitro ${PREFIX}/etc/nitro/SYS ${PREFIX}/etc/nitro/getty-0
