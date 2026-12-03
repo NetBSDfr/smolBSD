@@ -302,7 +302,15 @@ build: fetchall # Build an image (with SERVICE=$SERVICE from service/)
 			qemu-img resize -q -f raw --shrink ${DSTIMG} \
 				$$(cat tmp/${IMGNAME}.size); \
 			if command -v sgdisk >/dev/null 2>&1; then \
-				sgdisk -e ${DSTIMG} >/dev/null; \
+				sgdisk -e ${DSTIMG} >tmp/gpt-repair-${SERVICE}.log 2>&1; sg=$$?; \
+				if [ $$sg -eq 0 ] && \
+				   [ "$$(grep -c ': OK' tmp/gpt-repair-${SERVICE}.log)" -eq 2 ]; then \
+					echo "${CHECK} GPT header and partition table: OK"; \
+				else \
+					cat tmp/gpt-repair-${SERVICE}.log; \
+				fi; \
+				rm -f tmp/gpt-repair-${SERVICE}.log; \
+				exit $$sg; \
 			else \
 				echo "${WARN} no sgdisk: GPT backup not relocated to the new disk end"; \
 			fi; \
