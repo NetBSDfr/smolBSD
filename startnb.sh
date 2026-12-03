@@ -460,11 +460,19 @@ if [ -n "$max_ports" ] && [ $max_ports -gt 1 ]; then
 		sockid="${uuid}-p${v}"
 		sockname="sock-${sockid}"
 		sockpath="s-${sockid}.sock"
+		sockpaths="$sockpaths $sockpath"
 		viosock="$viosock \
 -chardev socket,path=${sockpath},server=on,wait=off,id=${sockname} \
 -device virtconsole,chardev=${sockname},name=${sockname}"
 		echo "${INFO} host socket ${v}: ${sockpath}"
 	done
+	# QEMU unlinks a server=on chardev socket only on an orderly
+	# teardown, and the uuid'd names are never reused: without this
+	# every killed or crashed VM leaks its socket files forever.
+	# A trapped signal takes effect when the foreground qemu ends,
+	# which is also when the sockets are dead, and exits there.
+	sockclean() { for s in $sockpaths; do rm -f "$s"; done; }
+	trap 'sockclean; exit' EXIT HUP INT TERM
 fi
 # QMP is available
 [ -n "${qmp_port}" ] && extra="$extra -qmp tcp:localhost:${qmp_port},server,wait=off"
@@ -601,5 +609,6 @@ fi
 
 # qemu is gone (any path: clean halt, kill, or early exit): the control
 # socket monitor has nothing left to wait for and must not linger
-# looping on a socket that will never appear.
+# looping on a socket that will never appear.  The sockets themselves
+# are removed by the sockclean trap set with them.
 [ -n "$viosock" ] && { kill $monpid 2>/dev/null; rm -f "$haltnow"; }

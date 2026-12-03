@@ -570,7 +570,7 @@ The builder VM is a special service that:
 | `-r` | root name | Root disk wedge name for the `root=` kernel parameter (default: `NAME=<svc>root`). The label is baked into the image at build time (mkimg), and the guest kernel finds root BY THAT LABEL — it is startnb's default behavior. `<svc>` is the service name, derived by startnb from the `-i` image path (`svc=${img%-${arch}*}` then `svc=${svc#*/}`): `images/build-amd64.img` → `build` → `NAME=buildroot`. A renamed or nested-path copy breaks the derivation (`images/t/build-amd64.img` → `t/build`), and no matching label loops `unknown device major 0xffffffffffffffff`. To boot a test copy: keep the canonical `images/<service>-<arch>.img` path, or pass `-r 'root=NAME=fooroot'` for service foo. The kernel bootline is capped at 255 chars — `command line exceeded limit of 255 chars. Truncated.` silently drops `root=` (long absolute BUILDIMGPATH values can hit it). |
 | `-l` | drive2,drive3,… | Extra drives (beyond root) passed to the guest as virtio-blk devices. Comma-separated list, and repeated `-l` flags accumulate. Each drive gets a unique `hd-<uuid>N` id. Mount points inside the guest are up to the service (`/drive2` etc., see `service/common/vars`) |
 | `-p` | ports | Port forwarding: `[tcp|udp]:[hostaddr]:hostport-[guestaddr]:guestport` (protocol defaults to tcp) |
-| `-n` | N | Number of additional VirtIO console sockets. Creates N host socket files (`s-<uuid>-p<1..N>.sock` in CWD) which map to guest `/dev/ttyVI01`..`ttyVIN` (device nodes are created by basicrc, not by startnb.sh) |
+| `-n` | N | Number of additional VirtIO console sockets. Creates N host socket files (`s-<uuid>-p<1..N>.sock` in CWD) which map to guest `/dev/ttyVI01`..`ttyVIN` (device nodes are created by basicrc, not by startnb.sh). startnb.sh removes the socket files on any exit (EXIT/signal trap): QEMU unlinks them only on an orderly chardev teardown |
 | `-w` | path | 9P host directory to share with guest |
 | `-e` | k=v,… | Export variables via QEMU fw_cfg (`opt/org.smolbsd.var.*`). Multiple variables go in **one** comma-separated flag (`-e FOO=bar,BAZ=boo`); repeated `-e` flags do not accumulate. |
 | `-E` | f=path,… | Export files via QEMU fw_cfg (`opt/org.smolbsd.file.*`) |
@@ -664,6 +664,7 @@ QEMU loads netbsd-SMOL kernel directly (no BIOS, no bootloader)
 
 When `-n N` is used (`N >= 1`):
 - Creates N VirtIO console sockets on the host (`s-<uuid>-p<1..N>.sock` in the CWD)
+- The socket files are removed by a `sockclean` trap in startnb.sh (EXIT + HUP/INT/TERM): QEMU unlinks a `server=on` chardev socket only on orderly teardown, and the uuid'd names are never reused, so without the trap a killed VM leaks them forever. A signal to the script itself takes effect once its foreground QEMU exits (POSIX defers traps during a foreground command), which is exactly when the sockets are gone anyway
 - `/dev/ttyVI01` on the guest is the first socket (p1)
 - `startnb.sh` spawns a background process that monitors the p1 socket via `socat`
 - When guest writes `JEMATA!` to `/dev/ttyVI01`, the host kills QEMU
