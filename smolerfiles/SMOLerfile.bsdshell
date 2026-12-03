@@ -5,8 +5,8 @@ FROM base,etc
 LABEL smolbsd.service="bsdshell"
 # strip down the image to df -h
 LABEL smolbsd.minimize="y"
-# packages needed to run sailor
-LABEL smolbsd.addpkgs="pkgin pkg_tarup pkg_install sqlite3 rsync curl"
+# packages needed to run sailor (doas: passwordless root, see below)
+LABEL smolbsd.addpkgs="pkgin pkg_tarup pkg_install sqlite3 rsync curl doas"
 # microvm will use a pty as console
 LABEL smolbsd.use_pty="y"
 
@@ -15,5 +15,10 @@ ARG USERSHELL=/bin/ksh
 ENV USERNAME=bsd
 
 INCLUDE smolerfiles/usershell.inc
+
+# passwordless doas (clawlite pattern): usershell.inc created the user
+# and we're still root in these RUN lines
+RUN usermod -G wheel ${USERNAME} && \
+	echo "permit nopass keepenv setenv { PATH } :wheel" > /usr/pkg/etc/doas.conf
 
 CMD login -f -p $USERNAME

@@ -327,7 +327,7 @@ It is possible to build _smolBSD_ images for bare metal platforms or vmms others
 
 Considering `/dev/sde` is a disk drive (for instance USB):
 ```
-$ smoler build -y -t USB BIOSBOOT=y BIOSCONSOLE=pc smolerfiles/Dockerfile.bsdshell
+$ smoler build -y -t USB BIOSBOOT=y BIOSCONSOLE=pc smolerfiles/SMOLerfile.bsdshell
 $ sudo dd if=images/bsdshell-amd64:USB.img of=/dev/sde bs=1M
 ```
 `BIOSCONSOLE=pc` orders the image to output display to the screen.
@@ -335,7 +335,7 @@ $ sudo dd if=images/bsdshell-amd64:USB.img of=/dev/sde bs=1M
 ### Bhyve (and probably many more)
 
 ```
-$ smoler build -y -t freebsd BIOSBOOT=y SMOLIFY=y smolerfiles/Dockerfile.bsdshell
+$ smoler build -y -t freebsd BIOSBOOT=y SMOLIFY=y smolerfiles/SMOLerfile.bsdshell
 ```
 The `SMOLIFY` triggers the use of [confkerndev][0] to disable unneeded drivers from the `GENERIC` kernel. If `confkerndev/confkerndev` is not present in _smolBSD_'s directory, it will ignore it and ship the image with an untouched `GENERIC` kernel.
 

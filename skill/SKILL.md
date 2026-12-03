@@ -901,13 +901,13 @@ When standard PVH boot is unavailable (Bhyve, bare metal, other VMMs):
 
 ```bash
 # Build with BIOS boot
-./smoler.sh build -y -t USB BIOSBOOT=y BIOSCONSOLE=pc smolerfiles/Dockerfile.bsdshell
+./smoler.sh build -y -t USB BIOSBOOT=y BIOSCONSOLE=pc smolerfiles/SMOLerfile.bsdshell
 
 # Bare metal: dd to USB drive
 sudo dd if=images/bsdshell-amd64:USB.img of=/dev/sde bs=1M
 
 # Bhyve/other VMMs: also SMOLIFY the kernel
-./smoler.sh build -y -t freebsd BIOSBOOT=y SMOLIFY=y smolerfiles/Dockerfile.bsdshell
+./smoler.sh build -y -t freebsd BIOSBOOT=y SMOLIFY=y smolerfiles/SMOLerfile.bsdshell
 ```
 
 **BIOS boot internals (in mkimg.sh):**
