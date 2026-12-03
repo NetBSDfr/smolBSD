@@ -10,6 +10,22 @@ fi
 
 mount -a
 
+# WAPBL: on images whose filesystem was resized after the journal was
+# laid out (MINIMIZE), the kernel does not attach the journal during
+# the early root mount and silently mounts plain rw; attach it here
+# (no-op when already attached or when the root is read-only — see
+# SKILL.md §20.1)
+rootmnt=$(mount | awk '$3 == "/" && $5 == "ffs"')
+case "${rootmnt}" in
+*"read-only"* | *"(log)"* | *"log,"*) ;;
+*)
+	if [ -n "${rootmnt}" ]; then
+		rootdev=$(echo "${rootmnt}" | cut -d' ' -f1)
+		mount -u -o rw,noatime,log "${rootdev}" / >/dev/null 2>&1
+	fi
+	;;
+esac
+
 # custom local preload
 [ -f /etc/rc.pre ] && . /etc/rc.pre
 

@@ -301,6 +301,11 @@ build: fetchall # Build an image (with SERVICE=$SERVICE from service/)
 	$Qif [ -n "${MINIMIZE}" ] && [ -f "tmp/${IMGNAME}.size" ]; then \
 			qemu-img resize -q -f raw --shrink ${DSTIMG} \
 				$$(cat tmp/${IMGNAME}.size); \
+			if command -v sgdisk >/dev/null 2>&1; then \
+				sgdisk -e ${DSTIMG} >/dev/null; \
+			else \
+				echo "${WARN} no sgdisk: GPT backup not relocated to the new disk end"; \
+			fi; \
 		fi
 	# poor man's sig
 	$Q[ "$SERVICE" != "build" ] && \

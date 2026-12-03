@@ -506,7 +506,7 @@ bmake SERVICE=foo build
 5. Builder VM's `/etc/rc` detects the second drive, sources `tmp/build-foo`, calls `make base` to invoke `mkimg.sh` to populate the target image
 6. Builder removes `tmp/build-foo` when done (a final `cat` keeps the VM alive after)
 7. Host polls the lock file, then kills builder QEMU via the pidfile
-8. If `MINIMIZE` is set, waits for the image to be released (`lsof`), then resizes via `qemu-img resize --shrink $(cat tmp/<img>.size)` — **if the image also uses WAPBL journaling, see §20.1**
+8. If `MINIMIZE` is set, waits for the image to be released (`lsof`), then resizes via `qemu-img resize --shrink $(cat tmp/<img>.size)`, then repairs the GPT with `sgdisk -e` (relocates the backup table, fixes the PMBR) — `sgdisk` only writes cleanly if the guest already shrank the partition entry (`gpt resize`, §13.3); see §20.1 for the full journal-safe flow
 9. Writes signature to image and `.sig` file: `smolsig:DD/MM/YYYY|UUID`
 
 ### 6.2 mkimg.sh — Internal Flow
@@ -518,7 +518,7 @@ bmake SERVICE=foo build
 5. **Partition and format:**
    - **Linux**: `sgdisk` + `losetup` + `mke2fs -O none` (ext2, no journal)
    - **FreeBSD**: `gpart` + `mdconfig` + `newfs` (FFS)
-   - **NetBSD**: `gpt` + `vndconfig`/`dkctl` wedge lookup + `newfs` (FFS). WAPBL log is only enabled when **not** MINIMIZE (`noatime` always; this is the guard behind §20.1)
+   - **NetBSD**: `gpt` + `vndconfig`/`dkctl` wedge lookup + `newfs` (FFS). The WAPBL log is enabled at build-mount time **except** for MINIMIZE builds — there the journal is laid down after the resize at the final geometry (§13.3, §20.1)
 6. Extract ADDPKGS packages into `${LOCALBASE}` (e.g., `/usr/pkg`); exception: with sailor minimization requested, packages are cleanly reinstalled via `pkgin` from `/tmp/usrpkg.tgz` (backed up by the builder VM's `/etc/rc`)
 7. If `MINIMIZE` + `sailor.conf` exists + `/var/db/pkgin` present: run sailor — `cd ${BASEPATH}/sailor && ./sailor.sh build /service/<svc>/sailor.conf` (seeded by `service/common/sailor.vars`, see §5.5)
 8. Extract sets (`tar xfp`) — supports partial extraction (`set:path`); or copy a hand-made `rootdir` tar
@@ -534,7 +534,7 @@ bmake SERVICE=foo build
 18. If `MINIMIZE`: clean `/var/db/pkgin`
 19. Create `/var/qemufwcfg` mount point
 20. If BIOS boot: copy `/usr/mdec/boot`, create `boot.cfg`
-21. Unmount; if `MINIMIZE`: `du -s` + `resize_ffs -y -s` + `fsck_ffs -c4 -f -y`, write new size in bytes to `tmp/<img>.size`
+21. Unmount; if `MINIMIZE`: the shrink block (§13.3): `resize_ffs` → full fsck → `gpt resize` → dkctl wedge reload → journal mount/umount → full fsck → write `tmp/<img>.size` → `sync; sync`. Do not reorder — §20.1 explains every step
 22. Detach loopback/vnd; if BIOS boot (NetBSD only): `gpt biosboot -i 1` + `installboot /usr/mdec/bootxx_ffsv1`
 
 **Mount point selection:**
@@ -1024,17 +1024,25 @@ If `service/<name>/sailor.conf` exists and `MINIMIZE` is set (and `/var/db/pkgin
 - Seeded by `service/common/sailor.vars`, overlaid by the service's own `sailor.conf` (see §5.5)
 - Requires pkgin database (`/var/db/pkgin`) to determine package ownership
 - Works only on native NetBSD (sailor is a NetBSD tool)
-- **Sailor stripping happens before the `resize_ffs` shrink step in mkimg.sh — this ordering caused the WAPBL failure documented in §20.1. Current guard: mkimg.sh mounts the FFS without the WAPBL log whenever `MINIMIZE` is set. If you're touching this code path, read §20.1 first.**
+- **Sailor stripping runs before the shrink block in `mkimg.sh` (§13.3). All WAPBL/resize/GPT hazards on this path are resolved and documented in §20.1 — read it before touching this code.**
 
 ### 13.3 Minimization Flow
 
-1. After filesystem population, `du -s` measures actual usage (in 512-byte blocks)
-2. `addspace` = 10% of usage (`MINIMIZE=y`) or explicit MB × 2048 (`MINIMIZE=+N`)
-3. `resize_ffs -y -s ${newsize}` shrinks the filesystem
-4. `fsck_ffs -c4 -f -y` verifies
-5. New size in bytes written to `tmp/<img>.size` for host-side `qemu-img resize --shrink`
+Guest side (`mkimg.sh`, after the image is unmounted; all units 512-byte blocks):
 
-**Caveat:** if the target filesystem was created with WAPBL journaling enabled, step 3 must either disable/flush the journal first or re-lay it out afterward — see §20.1.
+1. `du -s` measures actual usage; `addspace` = 10% of usage (`MINIMIZE=y`) or explicit MB × 2048 (`MINIMIZE=+N`)
+2. `resize_ffs -y -s ${newsize}` — safe because no journal exists: for MINIMIZE the build mount skipped `log` (§20.1)
+3. Full `fsck_ffs -f -y`
+4. `gpt resize -i 1 -s ${newsize} ${imgdev}` — shrink the **partition entry** to match the fs
+5. `dkctl ${imgdev} delwedge` + `dkctl ${imgdev} addwedge ${wedgename} ${startblk} ${newsize} ffs`, then re-run `getwedge` — reload the kernel's wedge so it sees the final geometry
+6. `mount -o ${ffsmountopts},log` + `umount` — the kernel lays out a **fresh journal at the final geometry**; the clean umount flushes it
+7. Full `fsck_ffs -f -y` again — a zero-write journal cycle leaves the superblock in a state the kernel won't attach (`0x02`); the fsck produces the normal `0x01` (§20.1)
+8. Final size = `(startblk + newsize + 33) * 512` → `tmp/<img>.size` (33 sectors = backup GPT: 32 entries + header). Without a captured `startblk`, fall back to `newsize * 512` (old behavior) + `${WARN}`
+9. `sync; sync` — **mandatory**; the host kills the builder within seconds
+
+Host side (`Makefile`): `qemu-img resize --shrink $(cat tmp/<img>.size)`, then `sgdisk -e` (relocates the backup GPT, fixes the PMBR). The `+56` bytes on the final file is the intentional `smolsig:` trailer (§19).
+
+Runtime (`service/common/basicrc`, after `mount -a`): attach `log` to the rw root if the kernel didn't (§20.1 layer 6). A minimized image then boots `(log, noatime, local)` rw — byte-state parity with a non-minimized build.
 
 ---
 
@@ -1243,19 +1251,21 @@ startnb.sh -f etc/foo.conf
 
 These are real failure modes hit during minimization and ARM64 bring-up work on this project. They are easy to misdiagnose from source reading alone because the symptom surfaces several steps downstream of the actual cause. Check here first.
 
-### 20.1 WAPBL journal corruption after MINIMIZE + sailor
+### 20.1 WAPBL journal vs MINIMIZE resize (RESOLVED 2026-12-03)
 
-**Symptom:** an image built with both `MINIMIZE` and `sailor.conf` boots initially, but either fails `fsck_ffs` on a later boot, logs journal-replay errors, or otherwise behaves as if the WAPBL log is corrupt — even though the build itself reported success.
+**Symptoms (old flow):** a minimized image booted with root `(read-only, local)` — not even the fstab options — or `(local)` rw with dmesg `file system not clean (fs_clean=0)`; `mount -u /` on it printed the misleading `specified device does not match mounted device` (that error = stale journal). The original guard (no WAPBL whenever MINIMIZE) traded corruption for an always journal-less root — the inconsistency this work set out to remove.
 
-**Cause:** `mkimg.sh` runs sailor *before* the `resize_ffs` shrink step (§13.2, §13.3). Sailor deletes files that are no longer needed, which changes the filesystem's free-block layout. `resize_ffs` then shrinks the filesystem based on the *post-strip* layout, but the WAPBL log's own metadata (log location, log size markers) isn't recomputed as part of that shrink — it was written when the filesystem was a different size. The log ends up referencing blocks that may no longer mean what it thinks they mean.
+**Cause chain — six independent layers, each masked the previous:**
+1. `fsck_ffs -c4` is check-only: it never replays a journal or sets the clean flag. Full `fsck_ffs -f -y` is required.
+2. The host SIGTERMs the builder QEMU ~0.5 s after the lock file vanishes; the **last** superblock write (the clean flag) dies in the buffer cache. `sync; sync` at the end of the shrink block is mandatory.
+3. Any resize invalidates the WAPBL journal (it is geometry-bound). With `log` in fstab + a stale journal the *whole* root remount fails → read-only root. Without `log` in fstab the kernel remounts rw fine even when the fs is dirty — older `rw,noatime` images booted "normal" and were red herrings.
+4. The journal cannot be re-created before the GPT is final: kernel `wapbl_log_position()` computes placement from the **device** size and the kernel wedge still has the pre-`gpt resize` size → garbage journal (`location 1`, addresses past the filesystem) → boot panic `wapbl_write_commit: error writing duplicate log header: 22`. `tunefs -l 0` clears the size but leaves superblock residue ('Can't change size of non-in-filesystem log'). The reliable wedge reload is `dkctl delwedge` + `dkctl addwedge <name> <startblk> <newsize> ffs` after `gpt resize` (§13.3 steps 4-5).
+5. A journal mount/umount cycle **with no writes in between** leaves the superblock in a state (`clean 0x02` in `dumpfs`) the kernel refuses to attach; a full fsck after the cycle produces the normal `0x01`.
+6. Even byte-state-equivalent to a working non-minimized image (`0x01` + valid location-2 journal), the 11.1 kernel silently does **not** attach WAPBL on the early root mount of a resized-fs image. At runtime `mount -u -o rw,noatime,log <dev> /` attaches instantly and error-free. `service/common/basicrc` therefore attaches it right after `mount -a`, guarded: skips read-only roots and roots already showing log — a no-op on normal images.
 
-**Current status (verified 2026-09-04):** `mkimg.sh` already guards against this — the FFS is mounted **without** the WAPBL log whenever `MINIMIZE` is set (mount options are `noatime,log` only when not minimizing), with the in-code comment "sailor shrink is too agressive, journal is lost". The failure mode below applies if you re-enable the log for MINIMIZE builds, add a post-build step that resizes again, or change the step ordering.
+**Diagnostics:** `dumpfs /dev/rdkN | grep -iE 'cgrotor|wapbl'` — healthy: `clean 0x01`, `location 2`, small consistent values; broken: `location 1` or `clean 0x02`. The `fs_clean=0` dmesg line only prints when a remount is *attempted* and is partly muted early boot — trust `mount` output, never message absence. `gpt show` columns are start/SIZE (512-blocks — same units as `resize_ffs -s` and `gpt resize -s`; it is NOT 'first last'). Builder disks enumerate as ld0/ld1 in random order between boots — always locate wedges by name. `imgtag=latest` builds write `images/<svc>-<arch>:latest.img` — test that exact file.
 
-**Fix approach:** don't treat `resize_ffs` as a drop-in "shrink and done" step on a WAPBL-enabled filesystem. Either:
-- turn WAPBL off (`fsck_ffs -p` after unmounting with logging disabled, or build without `-o log` in the first place) before resizing, then re-enable logging afterward with a fresh log allocation, or
-- run the resize while explicitly forcing a log flush/removal first (unmount cleanly, confirm the log is empty, then resize) rather than resizing a filesystem that still has an active log
-
-Don't just re-run `fsck_ffs -y` repeatedly hoping it converges — if the log metadata is stale relative to the new filesystem size, fsck can paper over symptoms without fixing the root ordering issue. The durable fix is in the mkimg.sh step ordering (§6.2 steps 7 and 21), not in a bigger fsck hammer.
+**Verified 2026-12-03:** minimized `tiny` boots `(log, noatime, local)` rw with working writes and exact final size; `gdisk -v` clean.
 
 ### 20.2 NUL bytes appearing in `/etc/fstab` during image builds
 

@@ -200,14 +200,24 @@ else # NetBSD
 		gpt create ${imgdev}
 		gpt add -a 512k -l "$wedgename" -t ${mountfs} ${imgdev}
 		gpt set -a bootme -i 1 ${imgdev}
-		eval $(gpt show ${imgdev}|awk '/NetBSD/ {print "startblk="$1; print "blkcnt="$2}')
-		mountdev=$(getwedge ${imgdev})
-		newfs -O1 -m0 /dev/${mountdev}
-	else
-		mountdev=$(getwedge ${imgdev})
 	fi
-	# sailor shrink is too agressive, journal is lost
-	[ -z "$MINIMIZE" ] && ffsmountopts="${ffsmountopts},log"
+	mountdev=$(getwedge ${imgdev})
+	# startblk: the partition offset, needed to compute the final image
+	# size when minimizing; blkcnt only matters for the newfs below
+	eval $(gpt show ${imgdev}|awk '/NetBSD/ {print "startblk="$1; print "blkcnt="$2}')
+	if [ -z "$FROMIMG" ]; then
+		newfs -O1 -m0 /dev/${mountdev}
+	fi
+	# WAPBL: for normal images the journal is created by the kernel at
+	# this mount and survives (nothing resizes afterwards). With
+	# MINIMIZE we must NOT have a journal before resize_ffs (a journal
+	# is bound to its geometry and tunefs -l 0 leaves superblock
+	# residue that corrupts later re-creation); one is created at the
+	# final size in the shrink block below, so the image boots
+	# journaled exactly like a normal one (see SKILL.md §20.1)
+	if [ -z "$MINIMIZE" ]; then
+		ffsmountopts="${ffsmountopts},log"
+	fi
 
 	mount -o ${ffsmountopts} /dev/${mountdev} $mnt
 fi
@@ -355,9 +365,50 @@ if [ -n "$MINIMIZE" ]; then
 	[ $addspace -eq 0 ] && addspace=$((disksize / 10))
 	disksize=$((disksize + addspace)) # give 10% MB more
 	echo "${ARROW} resizing image to $((disksize / 2048))MB"
+	# no journal exists on this fs (the build mount skipped log, see
+	# above), so the resize is safe
 	resize_ffs -y -s ${disksize} /dev/${mountdev}
-	fsck_ffs -c4 -f -y /dev/${mountdev} >/dev/null
-	echo "$((disksize * 512))" > ${BASEPATH}/tmp/${img##*/}.size
+	fsck_ffs -f -y /dev/${mountdev} >/dev/null
+	# the fresh journal is created at the very end, after the GPT is
+	# final: kernel wapbl placement is computed from the DEVICE size
+	# and a stale wedge yields an out-of-filesystem journal (boot
+	# panic in wapbl_write_commit; see SKILL.md §20.1)
+	# shrink the partition itself to the new filesystem size (same
+	# 512-byte block units); without this the host-side GPT repair
+	# below refuses to write ('partition is too big for the disk')
+	gpt resize -i 1 -s ${disksize} ${imgdev}
+	if [ -n "$startblk" ]; then
+		# reload the wedge so the kernel sees the final geometry,
+		# then create the journal at its true size: the first mount
+		# with -o log lays it out, the clean umount flushes it and
+		# leaves the fs clean — the image then boots journaled
+		# exactly like a non-minimized one
+		dkctl ${imgdev} delwedge ${mountdev}
+		dkctl ${imgdev} addwedge ${wedgename} ${startblk} ${disksize} ffs
+		mountdev=$(getwedge ${imgdev})
+		mount -o ${ffsmountopts},log /dev/${mountdev} $mnt
+		umount $mnt
+		# a journal mount/umount pair with no writes in between leaves
+		# the superblock in state 0x02, which the kernel refuses to
+		# attach WAPBL to at boot ('fs_clean=0'); a final full fsck
+		# leaves the proper 0x01 (same state as a normal build)
+		fsck_ffs -f -y /dev/${mountdev} >/dev/null
+	fi
+	# final image size: GPT start offset + filesystem + 33 sectors for
+	# the backup GPT (32 entries + header), which the host-side
+	# 'qemu-img resize --shrink' must not cut away; sgdisk -e then
+	# relocates it to the new end (Makefile)
+	if [ -z "$startblk" ]; then
+		echo "${WARN} no startblk, final size keeps old (invalid GPT) behavior"
+		echo "$((disksize * 512))" > ${BASEPATH}/tmp/${img##*/}.size
+	else
+		echo "$(((startblk + disksize + 33) * 512))" > ${BASEPATH}/tmp/${img##*/}.size
+	fi
+	# the host kills the builder VM as soon as the lock file is gone;
+	# without this final sync the last superblock writes (clean flag,
+	# journal) never reach the image and the kernel then refuses
+	# WAPBL at boot (fs_clean=0)
+	sync; sync
 fi
 
 [ -n "$is_freebsd" ] && [ -n "$imgdev" ] && mdconfig -d -u ${imgdev#md}
