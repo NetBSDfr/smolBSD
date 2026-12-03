@@ -8,6 +8,18 @@ else
 	fullurl=$2
 fi
 
+# curl where it exists, base ftp(1) where it does not (the NetBSD
+# builder VM ships neither curl nor fetch): NetBSD's ftp takes the
+# same "-o file url" download interface, and a 404 body is an HTML
+# error page that looks_like_error_page rejects anyway
+if command -v curl >/dev/null 2>&1; then
+	get() { curl ${CURL_FLAGS} -L -s -o "$2" "$1"; }
+	get_fail() { curl ${CURL_FLAGS} -L -sf -o "$2" "$1"; }
+else
+	get() { ftp -o "$2" "$1" >/dev/null 2>&1; }
+	get_fail() { ftp -o "$2" "$1" >/dev/null 2>&1; }
+fi
+
 # all -o payloads are binary (sets/pkgs: xz or gzip; kernels: raw ELF
 # or ARMd images; icons: PNG) and never start with markup. CDN/S3 error
 # pages always start with '<' (<html>, <!DOCTYPE, <?xml) or '{' (JSON),
@@ -31,7 +43,7 @@ fetch_to()
 {
 	i=1
 	while [ $i -le 2 ]; do
-		if curl ${CURL_FLAGS} -L -sf -o "$2.tmp.$$" "$1"; then
+		if get_fail "$1" "$2.tmp.$$"; then
 			if ! looks_like_error_page "$2.tmp.$$"; then
 				mv -f "$2.tmp.$$" "$2"
 				return 0
@@ -49,21 +61,33 @@ fetch_to()
 case $fullurl in
 *\**)
 	dldir=${outfile%/*} # pkgs/amd64/pkgin.tgz
+	[ "$dldir" = "$outfile" ] && dldir=. # plain filename, no directory
 	fetchurl=${fullurl%/*}
-	matchfile=${fullurl##*/}
-	matchfile=${matchfile%\*}
-	curl ${CURL_FLAGS} -L -s "$fetchurl" | grep -oE "\"${matchfile}-[^\"]*(xz|gz)" | \
-		while read f; do
-			f=${f#\"}
-			# mimic NetBSD's ftp parameters
-			destfile=${f%-*}.${f##*.}
-			if [ "$flag" = "-o" ]; then
-				fetch_to "${fetchurl}/${f}" "${dldir}/${destfile}"
-				exit $?
-			fi
-			curl ${CURL_FLAGS} -L -sf -I ${fetchurl}/${f}
-			exit $?
-		done
+	match=${fullurl##*/}
+	match=${match%\*}
+	dirlist="${TMPDIR:-/tmp}/fetch-list.$$"
+	# trailing slash: make the server list directly, no redirect for
+	# ftp to (not) follow
+	get "${fetchurl%/}/" "$dirlist"
+	# match the literal prefix then a real archive suffix: the old
+	# pattern forced a '-' after the prefix, so "nitro-*" searched
+	# for "nitro--" and matched nothing - and a zero-iteration
+	# while loop exited 0, hiding the miss. first match only, in
+	# listing order, as before
+	f=$(grep -oE "\"${match}[^\"]*\.(tgz|gz|xz)" "$dirlist" | sed -n '1p')
+	rm -f "$dirlist"
+	if [ -z "$f" ]; then
+		echo "fetch: no match for $fullurl" 1>&2
+		exit 1
+	fi
+	f=${f#\"}
+	# mimic NetBSD's ftp parameters
+	destfile=${f%-*}.${f##*.}
+	if [ "$flag" = "-o" ]; then
+		fetch_to "${fetchurl}/${f}" "${dldir}/${destfile}"
+		exit $?
+	fi
+	curl ${CURL_FLAGS} -L -sf -I "${fetchurl}/${f}"
 	;;
 *)
 	if [ "$flag" = "-o" ]; then

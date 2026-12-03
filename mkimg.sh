@@ -80,7 +80,6 @@ is_unknown=
 case $OS in
 NetBSD|smolBSD)
 	is_netbsd=1
-	FETCH=ftp
 	;;
 Linux)
 	is_linux=1
