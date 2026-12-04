@@ -36,7 +36,7 @@ ARG CODEUR_VERSION="main"
 ARG CBREPO=https://codeberg.org/bapt/codeur/archive
 
 RUN pkgin up && pkgin -y in curl pkg-config git-base ripgrep fd-find \
-	bash rsync tmux vim
+	bash rsync tmux vim jq
 
 RUN cd /tmp && \
 	curl -L -s -o codeur.tgz ${CBREPO}/${CODEUR_VERSION}.tar.gz && \

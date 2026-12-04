@@ -8,7 +8,7 @@
 ARG CRUSH_VERSION="0.105.0"
 ARG CRUSH_ARCH=$(uname -p|sed 's/aarch64/arm64/')
 
-RUN pkgin up && pkgin -y in curl git-base ripgrep fd-find gh bash rsync python314
+RUN pkgin up && pkgin -y in curl git-base ripgrep fd-find gh bash rsync python314 jq
 
 RUN mkdir -p /usr/pkg/bin && \
 	curl -L -s -o- \

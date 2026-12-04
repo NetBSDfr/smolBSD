@@ -20,7 +20,7 @@ ARG GHARCH=$(uname -p)
 ARG GHREPO=https://github.com/tontinton/maki/releases/download
 
 RUN pkgin up && pkgin -y in curl git-base ripgrep fd-find gh bash rsync \
-	tmux openssl perl python314 gmake
+	tmux openssl perl python314 gmake jq
 
 RUN curl -L -s -o- ${GHREPO}/v${MAKI_VERSION}/maki-v${MAKI_VERSION}-${GHARCH}-unknown-netbsd.tar.gz | \
         tar zxf - -C /usr/pkg/bin maki
