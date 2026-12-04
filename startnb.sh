@@ -5,7 +5,7 @@ usage()
 	cat 1>&2 << _USAGE_
 Usage:	${0##*/} -f conffile | -k kernel -i image [-c CPUs] [-m memory]
 	[-a kernel parameters] [-r root disk] [-l drive2,...] [-p port]
-	[-t tcp serial port] [-w path] [-e k=v] [-E f=path] [-x qemu extra args]
+	[-t tcp serial port] [-T ntp server] [-w path] [-e k=v] [-E f=path] [-x qemu extra args]
 	[-N] [-b] [-n] [-s] [-d] [-v] [-u] [-S] [-X mode]
 
 	Boot a microvm
@@ -19,6 +19,7 @@ Usage:	${0##*/} -f conffile | -k kernel -i image [-c CPUs] [-m memory]
 	-r root disk	root disk to boot on
 	-l drive2,...	additional drives to pass to image
 	-t serial port	TCP serial port
+	-T ntp server	sync guest clock with this NTP server at boot
 	-n num sockets	number of VirtIO console socket
 	-p ports	[tcp|udp]:[hostaddr]:hostport-[guestaddr]:guestport
 	-w path		host path to share with guest (9p)
@@ -59,7 +60,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
 	fi
 fi
 
-options="f:k:a:e:E:p:i:Im:n:c:r:l:p:uw:x:t:hbdsPNvX:S"
+options="f:k:a:e:E:p:i:Im:n:c:r:l:p:uw:x:t:T:hbdsPNvX:S"
 
 export CHOUPI=y
 
@@ -94,6 +95,7 @@ do
 	r) root="$OPTARG";;
 	s) sharerw=y;;
 	t) serial_port=$OPTARG;;
+	T) ntpserver="$OPTARG";;
 	u) CHOUPI="";;
 	v) verbose=y;;
 	N) nonet=yes;;
@@ -478,6 +480,7 @@ fi
 [ -n "${qmp_port}" ] && extra="$extra -qmp tcp:localhost:${qmp_port},server,wait=off"
 
 # export variables or files using QEMU fw_cfg
+[ -n "$ntpserver" ] && fwcfgvar="${fwcfgvar:+$fwcfgvar,}NTPSERVER=$ntpserver"
 [ -n "$fwcfgvar" ] && \
 	extra="$extra $(echo $fwcfgvar | sed -E 's|([[:alnum:]_]+)=([^,]+),?|-fw_cfg opt/org.smolbsd.var.\1,string=\2 |g')"
 [ -n "$fwcfgfile" ] && \
