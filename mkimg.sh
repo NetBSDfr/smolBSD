@@ -277,10 +277,14 @@ else
 fi
 
 # $rootdir can be relative, don't cd mnt yet
-for d in sbin bin dev etc/include
+for d in sbin bin dev etc/include tmp var/shm
 do
 	mkdir -p ${mnt}/$d
 done
+# minimal rootfs sets ship neither; and this script always bakes tmpfs
+# mount lines for /tmp and /var/shm — it must guarantee their mount points,
+# or mount -a fails with error 2 / realpath errors
+chmod 1777 ${mnt}/tmp ${mnt}/var/shm
 
 [ -n "$rofs" ] && mountopt="ro" || mountopt="rw"
 if [ "$mountfs" = "ffs" ]; then

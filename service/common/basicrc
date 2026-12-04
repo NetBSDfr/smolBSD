@@ -5,7 +5,9 @@ umask 022
 
 if [ "$(sysctl -n kern.root_device)" = "md0" ]; then
 	mount -u -o rw /dev/md0a /
-	sed -i'' 's,^[^ ]*,/dev/md0a,' /etc/fstab
+	# only the root line (2nd field == /); rewriting field 1 of tmpfs or
+	# procfs entries makes them fail mount with a bogus block-dev source
+	sed -i'' '/^[^ ]*[[:space:]]\/[[:space:]]/ s,^[^ ]*,/dev/md0a,' /etc/fstab
 fi
 
 mount -a
@@ -40,7 +42,8 @@ fi
 
 # bits needed for a really usable tty
 if [ -f /sbin/mount_ptyfs ]; then
-	mount -t ptyfs ptyfs /dev/pts
+	# kernels that pre-mount ptyfs (supasmol-wasm) would get a second entry
+	mount | grep -q 'on /dev/pts type ptyfs' || mount -t ptyfs ptyfs /dev/pts
 	cd /dev && sh MAKEDEV fd && cd -
 	/etc/rc.d/ttys start
 fi

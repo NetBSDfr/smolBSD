@@ -7,7 +7,7 @@ PS1="\$(printf '\e[1;31m\${USER}\e[1;37m@${HOSTNAME}\e[0m$ ')"
 EOF
 
 RUN echo "hostname ${HOSTNAME}" >>/etc/rc.local && \
-	echo 'eval \$(resize)' >>/etc/rc.local && \
+	echo 'eval \$(resize 2>/dev/null)' >>/etc/rc.local && \
 	echo ". /etc/include/shutdown" >>/etc/rc
 
 ENV HOMEDIR=/home/${USERNAME}
