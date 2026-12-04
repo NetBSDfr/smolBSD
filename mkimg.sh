@@ -328,11 +328,15 @@ fi
 		[ -f $x ] && sh $x
 	done
 
+# init tmpfs-es /dev at every boot and basicrc restores it from
+# /etc/MAKEDEV*, so EVERY image must carry the backup regardless of the
+# build OS. The old NetBSD-only skip assumed sailor (which ships MAKEDEV
+# itself); plain non-sailor NetBSD-built images (nbakery, task #132da9d6e)
+# booted to an empty /dev and died silently. Guarded: sets without
+# dev/MAKEDEV (rescue) must not trip set -e.
+[ -f dev/MAKEDEV ] && cp dev/MAKEDEV* etc/
 # we don't need to hack our way around MAKEDEV on NetBSD / builder
 if [ -z "$is_netbsd" ]; then
-	# newer NetBSD versions use tmpfs for /dev, sailor copies MAKEDEV from /dev
-	# backup MAKEDEV so imgbuilder rc can copy it
-	cp dev/MAKEDEV* etc/
 	# unionfs with ext2 leads to i/o error
 	# Linux and FreeBSD have different behaviors with -i
 	sed 's/-o union//g' dev/MAKEDEV >/tmp/MAKEDEV.tmp && \

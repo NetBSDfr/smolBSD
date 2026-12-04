@@ -74,6 +74,11 @@ jobs:
         with:
           tag_name: latest
           name: "Latest smolBSD images (compressed)"
+          body: >
+            Built after 2026-12-04: images now always carry the /etc/MAKEDEV*
+            backup regardless of build host — non-sailor images built inside the
+            NetBSD builder previously booted to an empty /dev and a dead console
+            (the init tmpfs over /dev has no MAKEDEV to restore).
           files: |
             images/*.img.xz
             images/*.xz.sha256
