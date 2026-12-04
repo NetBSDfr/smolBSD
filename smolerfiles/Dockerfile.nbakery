@@ -2,6 +2,10 @@ FROM base,etc
 
 LABEL smolbsd.service=nbakery
 LABEL smolbsd.imgsize=1024
+# shrink to actual usage +10%: keeps the FFS wedge inside the wasm runner's
+# 512 MiB staging region (and every other constrained consumer) and strips
+# sparse zeros from guest RAM
+LABEL smolbsd.minimize=y
 LABEL smolbsd.use_pty=y
 LABEL version="0.8.0"
 
@@ -91,7 +95,7 @@ EOF
 
 RUN echo "rm -f /tmp/greetings" > ${NBHOME}/.bash_logout
 
-RUN printf 'hostname nbakery\neval \$(resize)\n' >>/etc/rc.local
+RUN printf 'hostname nbakery\neval \$(resize 2>/dev/null)\n' >>/etc/rc.local
 
 RUN chown -R ${NBUSER} ${NBHOME}
 
