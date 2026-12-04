@@ -21,4 +21,23 @@ INCLUDE smolerfiles/usershell.inc
 RUN usermod -G wheel ${USERNAME} && \
 	echo "permit nopass keepenv setenv { PATH } :wheel" > /usr/pkg/etc/doas.conf
 
+# doas must be setuid root in the final image or nothing privileged runs
+# in-guest ("not installed setuid"); re-assert it at build time, whatever
+# the package install path left behind
+RUN chmod u+s /usr/pkg/bin/doas
+
+# mkimg.sh bakes a "tmpfs /var/shm" entry into /etc/fstab (shm_open(3)
+# backend) but the sailor path never creates the empty mount point, so
+# basicrc's mount -a fails with "realpath '/var/shm': No such file".
+# postinst runs after minimization, so this directory survives into the image.
+RUN mkdir -p -m 1777 /var/shm
+
+# procfs via fstab (same mechanism as /var/shm, mounted early by mount -a).
+# Appending is safe: postinst runs after mkimg.sh generated the fstab, and
+# the fstab is regenerated from scratch on every build so this stays
+# idempotent. mount_procfs is kept out of sailor's reach via
+# service/bsdshell/sailor.conf.
+RUN mkdir -p /proc && \
+	echo 'procfs /proc procfs rw 0 0' >> /etc/fstab
+
 CMD login -f -p $USERNAME
