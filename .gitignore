@@ -2,6 +2,10 @@
 /.idea
 # downloads & temporary files
 /tmp/
+/db.bak/
+# agent session state (HOME-style tree: histories, session logs — may
+# contain credentials; must never be published)
+/maki/
 *.img
 /kernels/*
 /sets/**
