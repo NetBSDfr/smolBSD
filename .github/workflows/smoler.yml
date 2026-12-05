@@ -68,7 +68,7 @@ jobs:
       - name: Push images to OCI registry
         run: |
           mkdir -p bin
-          version=$(curl -s https://api.github.com/repos/oras-project/oras/releases/latest | jq -r '.tag_name')
+          version=$(curl -fsS -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/oras-project/oras/releases/latest | jq -er '.tag_name')
           curl -fsSL "https://github.com/oras-project/oras/releases/download/${version}/oras_${version#v}_linux_amd64.tar.gz" | tar xzf - -C bin oras
           echo "${GH_TOKEN}" | bin/oras login -u "${GITHUB_ACTOR}" --password-stdin ghcr.io
 
