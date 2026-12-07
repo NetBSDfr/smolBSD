@@ -7,14 +7,14 @@ LABEL smolbsd.imgsize=1024
 # sparse zeros from guest RAM
 LABEL smolbsd.minimize=y
 LABEL smolbsd.use_pty=y
-LABEL version="0.8.0"
+LABEL version="0.9.0"
 
 ENV NBUSER=nbuser
 ENV NBHOME=/home/nbuser
 ENV TERM=tmux-256color
 
 RUN pkgin up && \
-	pkgin -y in bash git-base neovim curl doas ripgrep fd-find bat fzf gmake tmux
+	pkgin -y in bash git-base vim curl doas ripgrep fd-find bat fzf gmake tmux
 
 RUN useradd -m ${NBUSER} && \
 	chsh -s /usr/pkg/bin/bash ${NBUSER} && \
@@ -33,13 +33,18 @@ RUN curl -s -Lo ${NBHOME}/.tmux-power.tmux \
 	https://raw.githubusercontent.com/wfxr/tmux-power/master/tmux-power.tmux && \
 	chmod +x ${NBHOME}/.tmux-power.tmux
 
-RUN mkdir -p ${NBHOME}/.local/share/nvim/site/autoload && \
-	curl -s -Lo ${NBHOME}/.local/share/nvim/site/autoload/plug.vim \
-	https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim
+RUN mkdir -p ${NBHOME}/.vim/colors && \
+	curl -s -Lo ${NBHOME}/.vim/colors/molokai.vim \
+	https://raw.githubusercontent.com/tomasr/molokai/c67bdfcdb31415aa0ade7f8c003261700a885476/colors/molokai.vim
 
-RUN mkdir -p ${NBHOME}/.config/nvim && \
-curl -s -Lo ${NBHOME}/.config/nvim/init.lua \
-	https://gitlab.com/-/snippets/4797133/raw/main/init.lua
+RUN cat > ${NBHOME}/.vimrc <<'EOF'
+set nocompatible
+syntax on
+filetype plugin indent on
+set background=dark
+colorscheme molokai
+set mouse=
+EOF
 
 RUN cat > ${NBHOME}/.tmux.conf <<'EOF'
 unbind C-b
@@ -54,7 +59,7 @@ EOF
 
 RUN cat > ${NBHOME}/.bash_profile <<'EOF'
 export HOME=${NBHOME}
-export EDITOR=nvim
+export EDITOR=vim
 export VISUAL=\${EDITOR}
 export PAGER=less
 export NBUSER=${NBUSER}
@@ -68,15 +73,7 @@ stty 115200
 
 . \${HOME}/.bashoupi
 
-export NVIM_MINIMAL=y
-# download modules, ignore complains about modules not being installed
-[ ! -d "\${HOME}/.local/share/nvim/plugged" ] && \
-	[ ! -d "\${HOME}/.local/share/nvim/plugged/monokai-nightasty.nvim" ] && \
-	printf "💫 downloading \${lightgreen}nvim\${normal} plugins... " && \
-	nvim --headless +PlugInstall +qall 2>/dev/null && echo "done"
-
-alias vim=nvim
-alias vi=nvim
+alias vi=vim
 
 if [ -d /tmp/tmux* -a ! -f /tmp/greetings ]; then
 	[ -f /etc/smol.ansi ] && /bin/cat /etc/smol.ansi
