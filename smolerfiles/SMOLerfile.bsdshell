@@ -16,6 +16,15 @@ ENV USERNAME=bsd
 
 INCLUDE smolerfiles/usershell.inc
 
+# NetBSD's stock skel dot.profile (copied into the home by useradd -m)
+# exports EDITOR=vi, and ksh follows it into vi line-edit mode: arrow
+# keys and ^A behave command-mode. qemu reference behaves the same (not
+# a kernel issue); emacs line editing is this image's policy. Appending
+# `set -o emacs` after the skel line overrides the editing mode while
+# EDITOR stays vi for tools that use it (verified live: set -o emacs
+# wins over a set EDITOR=vi — arrows, history recall, ^A all work).
+RUN echo 'set -o emacs' >> ${HOMEDIR}/.profile
+
 # passwordless doas (clawlite pattern): usershell.inc created the user
 # and we're still root in these RUN lines
 RUN usermod -G wheel ${USERNAME} && \
