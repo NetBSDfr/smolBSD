@@ -98,6 +98,17 @@ fi
 # custom local post load
 [ -f /etc/rc.local ] && . /etc/rc.local
 
+# sync time with NTP if a server was requested (-T flag / fw_cfg NTPSERVER)
+if [ -n "$NTPSERVER" ]; then
+	if [ -x /usr/sbin/ntpd ]; then
+		printf 'server %s iburst\ndriftfile /tmp/ntp.drift\n' \
+			"$NTPSERVER" > /tmp/ntpd.conf
+		/usr/sbin/ntpd -g -G -c /tmp/ntpd.conf -p /tmp/ntpd.pid
+	elif [ -x /usr/sbin/rdate ]; then
+		rdate "$NTPSERVER"
+	fi
+fi
+
 # lock in if requested
 [ -n "$MOUNTRO" ] && mount -u -o ro /
 
