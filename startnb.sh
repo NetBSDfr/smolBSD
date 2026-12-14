@@ -153,6 +153,7 @@ if [ -z "$svc" ]; then
 fi
 
 cputype="host"
+pmuoff=""
 
 # allow forcing a specific accelerator (for CI or restricted hosts)
 if [ -n "${QEMU_ACCEL}" ]; then
@@ -181,7 +182,12 @@ Linux)
 	;;
 Darwin)
 	[ -z "$accel" ] && accel="-accel hvf"
-	# qemu now supports cputype=host on Mac M1, M2, M3, M4
+	# QEMU's emulated PMU is catastrophically slow under hvf (Apple
+	# silicon: rescue.conf boot 125 ms -> 17 ms with pmu=off, report
+	# by @Chavenay 2026-12-14, QEMU 11.1.1). A later -cpu from -x still
+	# wins, so a user-supplied pmu=on overrides this.
+	pmuoff=",pmu=off"
+	# qemu now supports cputype=host on Mac M1-M5
 	if [ "$arch" != "evbarm-aarch64" ]; then
 		# macOS for Intel used to, but I can't test it anymore
 		cputype="qemu64"
@@ -222,7 +228,7 @@ root=${root:-"NAME=${svc}root"}
 case $machine in
 x86_64|i386)
 	mflags="-M microvm,rtc=on,acpi=off,pic=off"
-	cpuflags="-cpu ${cputype},+invtsc"
+	cpuflags="-cpu ${cputype},+invtsc${pmuoff}"
 	# stack smashing with version 9.0 and 9.1
 	${QEMU} --version|grep -q -E '9\.[01]' && \
 		extra="$extra -L bios -bios bios-microvm.bin"
@@ -244,7 +250,7 @@ aarch64)
 	# gic-version=host needs kvm
 	[ -n "$kvm_virt" ] && gicvers=host || gicvers=3
 	mflags="-M virt,gic-version=$gicvers"
-	cpuflags="-cpu ${cputype}"
+	cpuflags="-cpu ${cputype}${pmuoff}"
 	extra="$extra -device virtio-rng-pci"
 	# -X boots the SMOLX kernel (viogpu 2D + wscons, GLX-free desktop)
 	if [ -n "$glx" ]; then
