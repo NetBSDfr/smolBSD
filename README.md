@@ -443,6 +443,7 @@ The following `Makefile` variables change `mkimg.sh` behavior:
 The following environment variables change `startnb.sh` behavior:
 
 * `QEMU` will use custom `qemu` instead of the one in user's `$PATH`
+* `NTPSERVER`, passed with the `-T` flag (or set in a vm config file through `fwcfgvar`), is exported to the guest via QEMU `fw_cfg` and makes it sync its clock with that NTP server at boot; supported by services using `service/common/basicrc`
 
 * `AUDIODEV` selects the host audio backend for the `-S` (virtio-sound)
   flag; defaults to `pa` on Linux/NetBSD and `coreaudio` on macOS, where
